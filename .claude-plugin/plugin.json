@@ -1,0 +1,9 @@
+{
+  "name": "usage-status",
+  "version": "0.2.0",
+  "description": "Shows context fill, 5-hour and weekly usage as bars with reset times above the prompt",
+  "author": { "name": "admorenog" },
+  "license": "MIT",
+  "homepage": "https://github.com/admorenog/claude-status-bar",
+  "types": "./types/index.d.ts"
+}

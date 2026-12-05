@@ -1,0 +1,45 @@
+# claude-status-bar
+
+A Claude Code mod that shows your usage in one small row above the prompt:
+
+```
+ctx ━━━━━━━━━━   9%  │  5h ━━━━━━━━━━  92% rst 05/12 09:30  │  wk ━━━━━━━━━━  54% rst 08/12 10:00
+```
+
+- `ctx` is how full the context window of the session is.
+- `5h` is the use of the 5-hour rate-limit window, with the date and time it resets.
+- `wk` is the use of the weekly rate-limit window, with the date and time it resets.
+
+Each bar is green below 60%, yellow from 60% to 84%, and red from 85%. Reset times use the local time zone of your computer, in `day/month hour:minute` format. The row updates after each turn. It also updates each time a rate-limit window moves by one point.
+
+The `5h` and `wk` bars show only on a Claude subscription, and only after the first response of a session.
+
+## Requirements
+
+You need a Claude Code version that supports mods (hooks modules). Version 2.1.334 works. Older versions, such as 2.1.140, refuse the `hooks/hooks.json` format. Mods are in early access, so the API can change between releases.
+
+## Install
+
+At the prompt of a Claude Code terminal session:
+
+```
+/plugin install usage-status --marketplace admorenog/claude-status-bar
+```
+
+Answer `y` to add the marketplace, then pick a scope. The user scope loads the mod in every session, the Claude desktop app Code tab included.
+
+From a shell:
+
+```bash
+claude plugin install usage-status --marketplace admorenog/claude-status-bar
+```
+
+In the Claude desktop app, where `/plugin` does not run: click + next to the prompt box, then Plugins, Add marketplace with `admorenog/claude-status-bar`, then Add plugin.
+
+## Hide the row
+
+Collapse the band above the prompt with its `[-]` control, or with ctrl+x ctrl+a in the terminal.
+
+## License
+
+MIT

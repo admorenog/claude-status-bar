@@ -1,0 +1,5 @@
+{
+  "name": "claude-status-bar",
+  "owner": { "name": "admorenog" },
+  "plugins": [{ "name": "usage-status", "source": "./" }]
+}
