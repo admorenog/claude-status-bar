@@ -1,15 +1,18 @@
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register } from 'claude-code'
 
-import type { DiffStats, Meter, Triple, Usage } from '../types'
+import type { ContextDetail, DiffStats, FileDiff, Meter, Triple, Usage } from '../types'
 
 type Limit = { kind: string; percentUsed: number; resetsAt?: string }
 type Context = { percent?: number }
 
 const usage = atom({ plugin: 'usage-status', key: 'usage' } as const, null)
-const diff = atom({ plugin: 'usage-status', key: 'diff' } as const, null)
+// The shape tag declines a diff value that an earlier version stored.
+const diff = atom({ plugin: 'usage-status', key: 'diff' } as const, null, { shape: 'diff-2' })
+const contextDetail = atom({ plugin: 'usage-status', key: 'context' } as const, null)
 
-const BAR_CELLS = 4
+const DIFF_PANE = 'usage-diff'
+const CONTEXT_PANE = 'usage-context'
 const LIMITS_KEY = 'lastRateLimits'
 const LABELS: Record<string, string> = { five_hour: '5h', seven_day: 'wk' }
 const pad = (n: number) => String(n).padStart(2, '0')
@@ -63,10 +66,11 @@ const colorFor = (percent: number) =>
 
 // Bar of parallelograms: filled cells (▰) and empty cells (▱).
 // Any usage above zero shows at least one filled cell.
-const barCells = (percent: number): { filled: string; empty: string } => {
-  const raw = Math.round((percent / 100) * BAR_CELLS)
-  const n = Math.max(percent > 0 ? 1 : 0, Math.min(BAR_CELLS, raw))
-  return { filled: '▰'.repeat(n), empty: '▱'.repeat(BAR_CELLS - n) }
+const barCells = (percent: number, cells: number): { filled: string; empty: string } => {
+  if (cells === 0) return { filled: '', empty: '' }
+  const raw = Math.round((percent / 100) * cells)
+  const n = Math.max(percent > 0 ? 1 : 0, Math.min(cells, raw))
+  return { filled: '▰'.repeat(n), empty: '▱'.repeat(cells - n) }
 }
 
 // In each hunk, a run of removed lines followed by added lines counts as
@@ -83,8 +87,16 @@ const countLines = (patch: string): Triple => {
     minus = 0
     plus = 0
   }
+  // Only lines inside a hunk count: the file header (`--- a/x`, `+++ b/x`)
+  // comes before the first `@@` line.
+  let inHunk = false
   for (const line of patch.split('\n')) {
-    if (line.startsWith('-')) {
+    if (line.startsWith('@@')) {
+      flush()
+      inHunk = true
+    } else if (!inHunk) {
+      continue
+    } else if (line.startsWith('-')) {
       if (plus > 0) flush()
       minus += 1
     } else if (line.startsWith('+')) {
@@ -113,6 +125,7 @@ async function readDiff($: EngineInterface): Promise<DiffStats | null> {
   }
 
   const lines: Triple = { added: 0, modified: 0, deleted: 0 }
+  const list: FileDiff[] = []
   for (const f of changes.files) {
     const counted =
       f.patch === undefined
@@ -121,13 +134,105 @@ async function readDiff($: EngineInterface): Promise<DiffStats | null> {
     lines.added += counted.added
     lines.modified += counted.modified
     lines.deleted += counted.deleted
+    const state =
+      f.isUntracked || (f.removed === 0 && f.patch?.includes('--- /dev/null') === true)
+        ? 'added'
+        : f.patch?.includes('+++ /dev/null') === true
+          ? 'deleted'
+          : f.renamedFrom !== null
+            ? 'renamed'
+            : 'modified'
+    list.push({ path: f.path, state, lines: counted })
   }
-  return { files, lines }
+  list.sort((a, b) => a.path.localeCompare(b.path))
+  return { files, lines, list }
 }
 
 async function refreshDiff($: EngineInterface): Promise<void> {
   const stats = await readDiff($).catch(() => null)
   await update($, diff, () => stats)
+}
+
+// The context breakdown that /context shows, estimated locally ('summary'),
+// so it sends no request.
+async function refreshContext($: EngineInterface): Promise<void> {
+  const { context } = await $.session.usage({ breakdown: 'summary' })
+  const b = context.breakdown
+  const detail: ContextDetail | null =
+    b === undefined
+      ? null
+      : {
+          model: b.model,
+          total: b.totalTokens,
+          max: b.maxTokens,
+          rows: b.categories
+            .filter(c => c.tokens > 0)
+            .map(c => ({ name: c.name, tokens: c.tokens, isDeferred: c.isDeferred }))
+            .sort((x, y) => y.tokens - x.tokens),
+        }
+  await update($, contextDetail, () => detail)
+}
+
+const isOpen = async ($: EngineInterface, id: string) =>
+  (await $.ui.panes()).some(pane => pane.id === id)
+
+const openDiff = async ($: EngineInterface) => {
+  await refreshDiff($)
+  await $.ui.open({ id: DIFF_PANE, title: 'Changes' })
+}
+
+const openContext = async ($: EngineInterface) => {
+  await refreshContext($).catch(() => undefined)
+  await $.ui.open({ id: CONTEXT_PANE, title: 'Context' })
+}
+
+const formatTokens = (n: number) =>
+  n >= 1_000_000 ? `${(n / 1_000_000).toFixed(1)}M` : n >= 1000 ? `${(n / 1000).toFixed(1)}k` : String(n)
+
+// One layout of the row: how many bar cells, and which parts show.
+type Layout = { cells: number; resets: boolean; lineCounts: boolean }
+
+// Approximate width in cells: emoji take two cells, other characters one.
+const width = (text: string) =>
+  [...text.replace(/\uFE0F/g, '')].reduce((n, ch) => n + (/\p{Extended_Pictographic}/u.test(ch) ? 2 : 1), 0)
+
+const tripleText = (t: Triple) => `+${t.added} ±${t.modified} -${t.deleted}`
+
+const rowWidth = (meters: readonly Meter[], stats: DiffStats | null, layout: Layout) => {
+  const parts = meters.map(m => {
+    const reset = layout.resets ? formatReset(m.resetsAt) : null
+    const bar = layout.cells > 0 ? ` ${'▰'.repeat(layout.cells)}` : ''
+    return `${m.label}${bar} ${Math.round(m.percent)}%${reset === null ? '' : ` ${reset}`}`
+  })
+  if (stats !== null) {
+    const fileCount = stats.files.added + stats.files.modified + stats.files.deleted
+    parts.push(
+      layout.lineCounts
+        ? `🗃️ ${tripleText(stats.files)} 📑 ${tripleText(stats.lines)}`
+        : `🗃️ ${fileCount}`,
+    )
+  }
+  return width(parts.join(' │ '))
+}
+
+// The widest layout that fits, from the most detail to the least. The desktop
+// app draws the bar glyphs wider than a letter, so it uses at most 4 cells and
+// always shows the diff as a short button.
+const chooseLayout = (
+  meters: readonly Meter[],
+  stats: DiffStats | null,
+  columns: number,
+  isTerminal: boolean,
+): Layout => {
+  const lineCounts = isTerminal
+  const layouts: Layout[] = [
+    ...(isTerminal ? [{ cells: 8, resets: true, lineCounts }] : []),
+    { cells: 4, resets: true, lineCounts },
+    { cells: 4, resets: false, lineCounts },
+    { cells: 4, resets: false, lineCounts: false },
+    { cells: 0, resets: false, lineCounts: false },
+  ]
+  return layouts.find(l => rowWidth(meters, stats, l) <= columns) ?? layouts[layouts.length - 1]!
 }
 
 export const register: Register = on => {
@@ -145,6 +250,7 @@ export const register: Register = on => {
     await update($, usage, () => toUsage(e.context, e.rateLimits))
     await saveLimits($, e.rateLimits)
     await refreshDiff($)
+    if (await isOpen($, CONTEXT_PANE)) await refreshContext($).catch(() => undefined)
     return next(e)
   })
 
@@ -153,52 +259,139 @@ export const register: Register = on => {
     const stats = await read($, diff)
     if (e.props.hasSurvey || current === null) return next(e)
 
-    const { Box, Text } = $.ui.resolve(e)
+    const { Box, Text, Button } = $.ui.resolve(e)
+    const isTerminal = e.surface === 'terminal'
+    const fileCount =
+      stats === null ? 0 : stats.files.added + stats.files.modified + stats.files.deleted
+    const shown = fileCount > 0 ? stats : null
+    const layout = chooseLayout(current.meters, shown, e.props.bodyColumns, isTerminal)
     const sep = <Text dimColor>{' │ '}</Text>
 
+    const triple = (t: Triple) => [
+      <Text color="success">{`+${t.added}`}</Text>,
+      <Text color="suggestion">{` ±${t.modified}`}</Text>,
+      <Text color="error">{` -${t.deleted}`}</Text>,
+    ]
+
     const meter = (m: Meter, index: number) => {
-      const reset = formatReset(m.resetsAt)
-      const bar = barCells(m.percent)
-      return (
-        <Text key={m.label}>
-          {index > 0 ? sep : ''}
-          <Text dimColor>{`${m.label} `}</Text>
+      const reset = layout.resets ? formatReset(m.resetsAt) : null
+      const bar = barCells(m.percent, layout.cells)
+      const label =
+        m.label === 'ctx' ? (
+          <Button key="ctx" plain dimColor hotkey="c" onPress={() => openContext($)}>
+            ctx
+          </Button>
+        ) : (
+          <Text dimColor>{m.label}</Text>
+        )
+      return [
+        index > 0 ? sep : null,
+        label,
+        <Text>
+          {layout.cells > 0 ? ' ' : ''}
           <Text color={colorFor(m.percent)}>{bar.filled}</Text>
           <Text dimColor>{bar.empty}</Text>
-          <Text>{` ${Math.round(m.percent)}%`}</Text>
+          {` ${Math.round(m.percent)}%`}
           {reset === null ? '' : <Text dimColor>{` ${reset}`}</Text>}
-        </Text>
-      )
+        </Text>,
+      ]
     }
 
-    const triple = (t: Triple) => (
-      <Text>
-        <Text color="success">{`+${t.added}`}</Text>
-        <Text color="suggestion">{` ±${t.modified}`}</Text>
-        <Text color="error">{` -${t.deleted}`}</Text>
-      </Text>
-    )
-
-    const files = stats?.files
-    const hasChanges =
-      stats !== null && files !== undefined && files.added + files.modified + files.deleted > 0
+    const diffButton =
+      shown === null ? null : (
+        <Button key="diff" plain hotkey="d" onPress={() => openDiff($)}>
+          {layout.lineCounts
+            ? ['🗃️ ', ...triple(shown.files), ' 📑 ', ...triple(shown.lines)]
+            : `🗃️ ${fileCount}`}
+        </Button>
+      )
 
     return (
-      <Box>
-        <Text size="caption" mono tabular wrap="truncate-end">
-          {current.meters.map(meter)}
-          {hasChanges ? (
+      <Box flexDirection="row" flexWrap="nowrap" overflow="hidden" mono>
+        {current.meters.map(meter)}
+        {diffButton === null ? null : [sep, diffButton]}
+      </Box>
+    )
+  })
+
+  on('ui.render', { component: 'Pane', requestId: DIFF_PANE }, async ($, e) => {
+    const { Box, Text, Button } = $.ui.resolve(e)
+    const stats = await read($, diff)
+    const list = stats?.list ?? []
+    const room = Math.max(1, (e.viewport?.rows ?? 24) - 6)
+    const mark = { added: 'A', modified: 'M', deleted: 'D', renamed: 'R' } as const
+
+    return (
+      <Box flexDirection="column" mono>
+        {stats === null || list.length === 0 ? (
+          <Text dimColor>No changes since the last commit.</Text>
+        ) : (
+          <Text>
+            {`${list.length} files  `}
+            <Text color="success">{`+${stats.lines.added}`}</Text>
+            <Text color="suggestion">{` ±${stats.lines.modified}`}</Text>
+            <Text color="error">{` -${stats.lines.deleted}`}</Text>
+          </Text>
+        )}
+        {list.slice(0, room).map(f => (
+          <Text key={f.path} wrap="truncate-start">
+            <Text dimColor>{`${mark[f.state]} `}</Text>
+            <Text color="success">{`+${f.lines.added}`.padStart(5)}</Text>
+            <Text color="suggestion">{`±${f.lines.modified}`.padStart(5)}</Text>
+            <Text color="error">{`-${f.lines.deleted}`.padStart(5)}</Text>
+            {`  ${f.path}`}
+          </Text>
+        ))}
+        {list.length > room ? <Text dimColor>{`${list.length - room} more files`}</Text> : null}
+        <Box flexDirection="row" gap={1} marginTop={1}>
+          <Button key="refresh" hotkey="r" onPress={() => refreshDiff($)}>
+            Refresh
+          </Button>
+          <Button key="close" role="dismiss" onPress={() => $.ui.close({ id: DIFF_PANE })}>
+            Close
+          </Button>
+        </Box>
+      </Box>
+    )
+  })
+
+  on('ui.render', { component: 'Pane', requestId: CONTEXT_PANE }, async ($, e) => {
+    const { Box, Text, Button } = $.ui.resolve(e)
+    const detail = await read($, contextDetail)
+    const cells = 10
+
+    return (
+      <Box flexDirection="column" mono>
+        {detail === null ? (
+          <Text dimColor>No context breakdown yet.</Text>
+        ) : (
+          [
             <Text>
-              {sep}
-              {'🗃️ '}
-              {triple(stats.files)}
-              {' 📑 '}
-              {triple(stats.lines)}
-            </Text>
-          ) : (
-            ''
-          )}
-        </Text>
+              {`${formatTokens(detail.total)} of ${formatTokens(detail.max)} tokens`}
+              <Text dimColor>{`  ${detail.model}`}</Text>
+            </Text>,
+            ...detail.rows.map(r => {
+              const percent = detail.max > 0 ? (r.tokens / detail.max) * 100 : 0
+              const bar = barCells(percent, cells)
+              return (
+                <Text key={r.name} dimColor={r.isDeferred}>
+                  <Text color={colorFor(percent)}>{bar.filled}</Text>
+                  <Text dimColor>{bar.empty}</Text>
+                  {` ${formatTokens(r.tokens).padStart(6)} ${percent.toFixed(1).padStart(5)}%  ${r.name}`}
+                  {r.isDeferred ? <Text dimColor> (deferred)</Text> : ''}
+                </Text>
+              )
+            }),
+          ]
+        )}
+        <Box flexDirection="row" gap={1} marginTop={1}>
+          <Button key="refresh" hotkey="r" onPress={() => refreshContext($)}>
+            Refresh
+          </Button>
+          <Button key="close" role="dismiss" onPress={() => $.ui.close({ id: CONTEXT_PANE })}>
+            Close
+          </Button>
+        </Box>
       </Box>
     )
   })

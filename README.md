@@ -12,11 +12,20 @@ ctx ▰▱▱▱ 9% │ 5h ▰▰▰▰ 92% 05/12 09:30 │ wk ▰▰▱▱ 54% 
 - `🗃️` counts the changed files in the git repository of the session: added (green), modified (blue) and deleted (red).
 - `📑` counts the changed lines in the same way.
 
-Each bar has four cells. Each cell is filled (▰) or empty (▱). Each bar is green below 60%, yellow from 60% to 84%, and red from 85%. Reset times use the local time zone of your computer, in `day/month hour:minute` format. The row updates after each turn. It also updates each time a rate-limit window moves by one point.
+Each cell of a bar is filled (▰) or empty (▱). Each bar is green below 60%, yellow from 60% to 84%, and red from 85%. Reset times use the local time zone of your computer, in `day/month hour:minute` format. The row updates after each turn. It also updates each time a rate-limit window moves by one point.
+
+The row adapts to the width that it has. In the terminal, it shows 8 cells per bar when there is room. If the row does not fit, it uses 4 cells, then drops the reset times, then shows only the number of changed files, and at last drops the bars. The Claude desktop app draws the bar characters wider than letters. There, each bar has at most 4 cells, and the diff shows only the number of changed files, for example `🗃️ 3`.
+
+You can press two parts of the row:
+
+- Press `ctx` (or `c` while the row has the focus) to open the Context pane. It lists the tokens of the context window by category, as `/context` does, estimated locally.
+- Press the `🗃️` counts (or `d`) to open the Changes pane. It lists each changed file with its added, modified and deleted lines.
+
+Each pane has a Refresh button (`r`) and a Close button. The Changes pane is a pane of this mod. It does not open the diff view of the desktop app.
 
 A new session gets the rate limits only after its first reply. Until then, the `5h` and `wk` bars show the values that the last session saved. If a saved window already reset, its bar starts at 0% with no reset time.
 
-The file and line counts compare the files on disk with the checked-out commit (`HEAD`). Untracked files count as added. In a block of removed lines that is followed by added lines, the pairs count as modified lines. The rest count as added or removed. The counts show only when the session folder is in a git repository with changes.
+The file and line counts compare the files on disk with the checked-out commit (`HEAD`). Untracked files count as added. Only lines inside a hunk count, not the file header of the patch. In a block of removed lines that is followed by added lines, the pairs count as modified lines. The rest count as added or removed. The counts show only when the session folder is in a git repository with changes.
 
 The `5h` and `wk` bars show only on a Claude subscription, and only after the first response of a session.
 
