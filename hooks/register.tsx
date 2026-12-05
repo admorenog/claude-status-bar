@@ -9,7 +9,8 @@ type Context = { percent?: number }
 const usage = atom({ plugin: 'usage-status', key: 'usage' } as const, null)
 const diff = atom({ plugin: 'usage-status', key: 'diff' } as const, null)
 
-const BAR_CELLS = 8
+const BAR_CELLS = 4
+const LIMITS_KEY = 'lastRateLimits'
 const LABELS: Record<string, string> = { five_hour: '5h', seven_day: 'wk' }
 const pad = (n: number) => String(n).padStart(2, '0')
 
@@ -30,6 +31,32 @@ const toUsage = (context: Context, rateLimits: readonly Limit[]): Usage => ({
     })),
   ],
 })
+
+const isLimit = (v: unknown): v is Limit =>
+  typeof v === 'object' &&
+  v !== null &&
+  typeof (v as Limit).kind === 'string' &&
+  typeof (v as Limit).percentUsed === 'number' &&
+  ((v as Limit).resetsAt === undefined || typeof (v as Limit).resetsAt === 'string')
+
+// A new session gets no rate limits until its first reply, so it shows the
+// limits that the last session saved. A limit whose reset time passed starts
+// again at 0%, and its next reset time is not known yet.
+async function savedLimits($: EngineInterface): Promise<Limit[]> {
+  const value = await $.store.get(LIMITS_KEY).catch(() => undefined)
+  if (!Array.isArray(value)) return []
+  const now = Date.now()
+  return value.filter(isLimit).map(l => {
+    const reset = l.resetsAt === undefined ? NaN : new Date(l.resetsAt).getTime()
+    return !Number.isNaN(reset) && reset <= now ? { kind: l.kind, percentUsed: 0 } : l
+  })
+}
+
+async function saveLimits($: EngineInterface, limits: readonly Limit[]): Promise<void> {
+  if (limits.length === 0) return
+  const value = limits.map(l => ({ kind: l.kind, percentUsed: l.percentUsed, resetsAt: l.resetsAt }))
+  await $.store.set(LIMITS_KEY, value).catch(() => undefined)
+}
 
 const colorFor = (percent: number) =>
   percent >= 85 ? 'error' : percent >= 60 ? 'warning' : 'success'
@@ -108,13 +135,15 @@ export const register: Register = on => {
     const result = await next(e)
     $.ui.status(undefined)
     const { context, rateLimits } = await $.session.usage()
-    await update($, usage, () => toUsage(context, rateLimits))
+    const limits = rateLimits.length > 0 ? rateLimits : await savedLimits($)
+    await update($, usage, () => toUsage(context, limits))
     await refreshDiff($)
     return result
   })
 
   on('session.measure', async ($, e, next) => {
     await update($, usage, () => toUsage(e.context, e.rateLimits))
+    await saveLimits($, e.rateLimits)
     await refreshDiff($)
     return next(e)
   })

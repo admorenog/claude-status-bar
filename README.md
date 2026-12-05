@@ -3,7 +3,7 @@
 A Claude Code mod that shows your usage in one small row above the prompt:
 
 ```
-ctx ▰▱▱▱▱▱▱▱   9%  │  5h ▰▰▰▰▰▰▰▱  92% 05/12 09:30  │  wk ▰▰▰▰▱▱▱▱  54% 08/12 10:00  │  🗃️ +14 ±4 -2  📑 +1231 ±10 -32
+ctx ▰▱▱▱   9%  │  5h ▰▰▰▰  92% 05/12 09:30  │  wk ▰▰▱▱  54% 08/12 10:00  │  🗃️ +14 ±4 -2  📑 +1231 ±10 -32
 ```
 
 - `ctx` is how full the context window of the session is.
@@ -12,7 +12,9 @@ ctx ▰▱▱▱▱▱▱▱   9%  │  5h ▰▰▰▰▰▰▰▱  92% 05/12 0
 - `🗃️` counts the changed files in the git repository of the session: added (green), modified (blue) and deleted (red).
 - `📑` counts the changed lines in the same way.
 
-Each bar is six cells wide and fills in eighths of a cell. Each bar is green below 60%, yellow from 60% to 84%, and red from 85%. Reset times use the local time zone of your computer, in `day/month hour:minute` format. The row updates after each turn. It also updates each time a rate-limit window moves by one point.
+Each bar has four cells. Each cell is filled (▰) or empty (▱). Each bar is green below 60%, yellow from 60% to 84%, and red from 85%. Reset times use the local time zone of your computer, in `day/month hour:minute` format. The row updates after each turn. It also updates each time a rate-limit window moves by one point.
+
+A new session gets the rate limits only after its first reply. Until then, the `5h` and `wk` bars show the values that the last session saved. If a saved window already reset, its bar starts at 0% with no reset time.
 
 The file and line counts compare the files on disk with the checked-out commit (`HEAD`). Untracked files count as added. In a block of removed lines that is followed by added lines, the pairs count as modified lines. The rest count as added or removed. The counts show only when the session folder is in a git repository with changes.
 
