@@ -154,7 +154,7 @@ export const register: Register = on => {
     if (e.props.hasSurvey || current === null) return next(e)
 
     const { Box, Text } = $.ui.resolve(e)
-    const sep = <Text dimColor>{'  │  '}</Text>
+    const sep = <Text dimColor>{' │ '}</Text>
 
     const meter = (m: Meter, index: number) => {
       const reset = formatReset(m.resetsAt)
@@ -165,7 +165,7 @@ export const register: Register = on => {
           <Text dimColor>{`${m.label} `}</Text>
           <Text color={colorFor(m.percent)}>{bar.filled}</Text>
           <Text dimColor>{bar.empty}</Text>
-          <Text bold>{` ${String(Math.round(m.percent)).padStart(3)}%`}</Text>
+          <Text>{` ${Math.round(m.percent)}%`}</Text>
           {reset === null ? '' : <Text dimColor>{` ${reset}`}</Text>}
         </Text>
       )
@@ -192,7 +192,7 @@ export const register: Register = on => {
               {sep}
               {'🗃️ '}
               {triple(stats.files)}
-              {'  📑 '}
+              {' 📑 '}
               {triple(stats.lines)}
             </Text>
           ) : (
