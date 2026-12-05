@@ -156,7 +156,7 @@ test('the buttons open the diff and context panes, on every surface', async ($, 
     await ui.unmount()
 
     const diffPane = await $.ui.mount({ ...pane('usage-diff'), surface })
-    expect(await diffPane.find({ type: 'Text', text: /src\/a\.ts/ })).toBeDefined()
+    expect(await diffPane.find({ key: 'file:src/a.ts' })).toBeDefined()
     await diffPane.unmount()
 
     const contextPane = await $.ui.mount({ ...pane('usage-context'), surface })
@@ -181,5 +181,32 @@ test('the Changes pane counts the lines of an untracked file', async ($, on) => 
   expect(await ui.find({ type: 'Text', text: '1 file changed' })).toBeDefined()
   expect(await ui.find({ type: 'Text', text: 'new' })).toBeDefined()
   expect(await ui.find({ type: 'Text', text: '+3' })).toBeDefined()
+  await ui.unmount()
+})
+
+test('pressing a file shows its changes, and Back returns to the list', async ($, on) => {
+  engine(on, [])
+  await $.session.start({ cwd: '/repo', surface: 'desktop', isInteractive: true })
+
+  const ui = await $.ui.mount({ ...pane('usage-diff'), surface: 'desktop' })
+  await ui.press({ key: 'file:src/a.ts' })
+  expect(await ui.find({ type: 'Text', text: '+new' })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: '-old' })).toBeDefined()
+  await ui.press({ key: 'back' })
+  expect(await ui.find({ type: 'Text', text: '1 file changed' })).toBeDefined()
+  await ui.unmount()
+})
+
+test('in the terminal a long path is cut at its start with an ellipsis', async ($, on) => {
+  engine(on, [], {
+    status: [{ path: 'src/very/long/folder/name/file.ts', state: 'untracked' }],
+    files: [
+      { path: 'src/very/long/folder/name/file.ts', renamedFrom: null, added: 0, removed: 0, isBinary: false, isUntracked: true },
+    ],
+  })
+  await $.session.start({ cwd: '/repo', surface: 'terminal', isInteractive: true })
+
+  const ui = await $.ui.mount({ ...pane('usage-diff'), props: { ...pane('usage-diff').props, bodyColumns: 40 }, surface: 'terminal' })
+  expect((await ui.find({ key: 'file:src/very/long/folder/name/file.ts' }))?.text).toMatch(/^….*file\.ts$/)
   await ui.unmount()
 })

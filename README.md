@@ -20,6 +20,7 @@ You can press two parts of the row:
 
 - Press `ctx` (or `c` in the terminal while the row has the focus) to open the Context pane. It lists the tokens of the context window by category, as `/context` does, estimated locally.
 - Press the `🗃️` counts (or `d`) to open the Changes pane. It lists each changed file with its state (`new`, `mod`, `del` or `ren`) and its added, modified and deleted lines. An untracked file counts all its lines as added.
+- A long path in the Changes pane is cut at its start, and the full path shows while the pointer is over the row. Press a file name in the Changes pane to see the changes of that file. Added lines show in green, removed lines in red, and hunk headers in blue. Press Back (`b` in the terminal) to return to the list. An untracked file shows all its lines as added.
 
 Each pane has a Refresh button (`r` in the terminal). The terminal also shows a Close button. The desktop app closes a pane with its own close control. The Changes pane is a pane of this mod. It does not open the diff view of the desktop app.
 

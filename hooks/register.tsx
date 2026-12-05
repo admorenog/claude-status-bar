@@ -8,7 +8,9 @@ type Context = { percent?: number }
 
 const usage = atom({ plugin: 'usage-status', key: 'usage' } as const, null)
 // The shape tag declines a diff value that an earlier version stored.
-const diff = atom({ plugin: 'usage-status', key: 'diff' } as const, null, { shape: 'diff-2' })
+const diff = atom({ plugin: 'usage-status', key: 'diff' } as const, null, { shape: 'diff-3' })
+// The path of the file whose changes the Changes pane shows, or null for the list.
+const selected = atom({ plugin: 'usage-status', key: 'selected' } as const, null)
 const contextDetail = atom({ plugin: 'usage-status', key: 'context' } as const, null)
 
 const DIFF_PANE = 'usage-diff'
@@ -115,10 +117,10 @@ const countLines = (patch: string): Triple => {
   return total
 }
 
-async function countFileLines($: EngineInterface, path: string): Promise<number> {
+async function readLines($: EngineInterface, path: string): Promise<string[]> {
   const text = await $.fs.read(path).catch(() => '')
-  if (text === '') return 0
-  return text.split('\n').length - (text.endsWith('\n') ? 1 : 0)
+  if (text === '') return []
+  return text.split('\n').slice(0, text.endsWith('\n') ? -1 : undefined)
 }
 
 async function readDiff($: EngineInterface): Promise<DiffStats | null> {
@@ -144,8 +146,11 @@ async function readDiff($: EngineInterface): Promise<DiffStats | null> {
         ? { added: f.added, modified: 0, deleted: f.removed }
         : countLines(f.patch)
     // An untracked file has no patch: all its lines are added lines.
+    let patch = f.patch
     if (f.isUntracked && !f.isBinary && counted.added === 0) {
-      counted.added = await countFileLines($, `${copy.root}/${f.path}`)
+      const text = await readLines($, `${copy.root}/${f.path}`)
+      counted.added = text.length
+      patch = [`@@ new file @@`, ...text.map(l => `+${l}`)].join('\n')
     }
     lines.added += counted.added
     lines.modified += counted.modified
@@ -158,7 +163,7 @@ async function readDiff($: EngineInterface): Promise<DiffStats | null> {
           : f.renamedFrom !== null
             ? 'renamed'
             : 'modified'
-    list.push({ path: f.path, state, lines: counted })
+    list.push({ path: f.path, state, lines: counted, ...(patch === undefined ? {} : { patch }) })
   }
   list.sort((a, b) => a.path.localeCompare(b.path))
   return { files, lines, list }
@@ -193,6 +198,7 @@ const isOpen = async ($: EngineInterface, id: string) =>
   (await $.ui.panes()).some(pane => pane.id === id)
 
 const openDiff = async ($: EngineInterface) => {
+  await update($, selected, () => null)
   await refreshDiff($)
   await $.ui.open({ id: DIFF_PANE, title: 'Changes' })
 }
@@ -373,7 +379,14 @@ export const register: Register = on => {
     const isTerminal = e.surface === 'terminal'
     const stats = await read($, diff)
     const list = stats?.list ?? []
+    const path = await read($, selected)
+    const open = path === null ? undefined : list.find(f => f.path === path)
     const room = Math.max(1, (e.viewport?.rows ?? 24) - 6)
+    // The terminal draws a button label as plain text and wraps it, so the
+    // path is cut here to the room that is left beside the badge and counts.
+    const pathCells = Math.max(8, e.props.bodyColumns - 4 - 18 - 2)
+    const shortPath = (path: string) =>
+      path.length > pathCells ? `…${path.slice(path.length - (pathCells - 1))}` : path
     const badge = {
       added: { text: 'new', color: 'success' },
       modified: { text: 'mod', color: 'suggestion' },
@@ -392,6 +405,37 @@ export const register: Register = on => {
       count('-', t.deleted, 'error'),
     ]
 
+    if (open !== undefined) {
+      const MAX = 400
+      const rows = (open.patch ?? '').split('\n')
+      const first = rows.findIndex(l => l.startsWith('@@'))
+      const body = first < 0 ? [] : rows.slice(first)
+      const colorOf = (l: string) =>
+        l.startsWith('@@') ? 'suggestion' : l.startsWith('+') ? 'success' : l.startsWith('-') ? 'error' : undefined
+      return (
+        <Box flexDirection="column" mono gap={1}>
+          <Box flexDirection="row" gap={1}>
+            <Button key="back" {...(isTerminal ? { hotkey: 'b' } : {})} onPress={() => update($, selected, () => null)}>
+              ← Back
+            </Button>
+            <Text bold wrap="truncate-start">{open.path}</Text>
+          </Box>
+          {body.length === 0 ? (
+            <Text dimColor>No text changes to show.</Text>
+          ) : (
+            <Box flexDirection="column">
+              {body.slice(0, MAX).map((l, i) => (
+                <Text key={i} color={colorOf(l)} dimColor={colorOf(l) === undefined} wrap="truncate-end">
+                  {l === '' ? ' ' : l}
+                </Text>
+              ))}
+              {body.length > MAX ? <Text dimColor>{`${body.length - MAX} more lines`}</Text> : null}
+            </Box>
+          )}
+        </Box>
+      )
+    }
+
     return (
       <Box flexDirection="column" mono gap={1}>
         {stats === null || list.length === 0 ? (
@@ -405,14 +449,41 @@ export const register: Register = on => {
               {counts(stats.lines)}
             </Box>
             {list.slice(0, room).map(f => (
+              // The row is a hover scope: the full path shows over it while the
+              // pointer is on the row.
               <Box key={f.path} flexDirection="row">
                 <Box width={4} flexShrink={0}>
                   <Text color={badge[f.state].color}>{badge[f.state].text}</Text>
                 </Box>
-                <Box flexGrow={1} flexShrink={1}>
-                  <Text wrap="truncate-start">{f.path}</Text>
+                <Box
+                  flexGrow={1}
+                  flexShrink={1}
+                  minWidth={0}
+                  overflow="hidden"
+                  {...(isTerminal ? { width: pathCells, flexGrow: 0 } : {})}
+                >
+                  <Button
+                    key={`file:${f.path}`}
+                    plain
+                    onPress={() => update($, selected, () => f.path)}
+                  >
+                    {isTerminal ? shortPath(f.path) : <Text wrap="truncate-start">{f.path}</Text>}
+                  </Button>
                 </Box>
                 {counts(f.lines)}
+                {isTerminal ? null : (
+                  <Box
+                    position="absolute"
+                    top={1}
+                    left={4}
+                    display="none"
+                    hover={{ display: 'flex' }}
+                    borderStyle="round"
+                    paddingX={1}
+                  >
+                    <Text>{f.path}</Text>
+                  </Box>
+                )}
               </Box>
             ))}
             {list.length > room ? <Text dimColor>{`${list.length - room} more files`}</Text> : null}
