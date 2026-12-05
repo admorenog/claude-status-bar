@@ -9,8 +9,7 @@ type Context = { percent?: number }
 const usage = atom({ plugin: 'usage-status', key: 'usage' } as const, null)
 const diff = atom({ plugin: 'usage-status', key: 'diff' } as const, null)
 
-const BAR_CELLS = 6
-const EIGHTHS = ['', '▏', '▎', '▍', '▌', '▋', '▊', '▉']
+const BAR_CELLS = 8
 const LABELS: Record<string, string> = { five_hour: '5h', seven_day: 'wk' }
 const pad = (n: number) => String(n).padStart(2, '0')
 
@@ -35,13 +34,12 @@ const toUsage = (context: Context, rateLimits: readonly Limit[]): Usage => ({
 const colorFor = (percent: number) =>
   percent >= 85 ? 'error' : percent >= 60 ? 'warning' : 'success'
 
-// Smooth bar: full blocks plus one partial block, in eighths of a cell.
-const barText = (percent: number): string => {
-  const eighths = Math.max(0, Math.min(BAR_CELLS * 8, Math.round((percent / 100) * BAR_CELLS * 8)))
-  const full = Math.floor(eighths / 8)
-  const part = EIGHTHS[eighths % 8] ?? ''
-  const used = full + (part === '' ? 0 : 1)
-  return '█'.repeat(full) + part + ' '.repeat(BAR_CELLS - used)
+// Bar of parallelograms: filled cells (▰) and empty cells (▱).
+// Any usage above zero shows at least one filled cell.
+const barCells = (percent: number): { filled: string; empty: string } => {
+  const raw = Math.round((percent / 100) * BAR_CELLS)
+  const n = Math.max(percent > 0 ? 1 : 0, Math.min(BAR_CELLS, raw))
+  return { filled: '▰'.repeat(n), empty: '▱'.repeat(BAR_CELLS - n) }
 }
 
 // In each hunk, a run of removed lines followed by added lines counts as
@@ -131,13 +129,13 @@ export const register: Register = on => {
 
     const meter = (m: Meter, index: number) => {
       const reset = formatReset(m.resetsAt)
+      const bar = barCells(m.percent)
       return (
         <Text key={m.label}>
           {index > 0 ? sep : ''}
           <Text dimColor>{`${m.label} `}</Text>
-          <Text color={colorFor(m.percent)} backgroundColor="subtle">
-            {barText(m.percent)}
-          </Text>
+          <Text color={colorFor(m.percent)}>{bar.filled}</Text>
+          <Text dimColor>{bar.empty}</Text>
           <Text bold>{` ${String(Math.round(m.percent)).padStart(3)}%`}</Text>
           {reset === null ? '' : <Text dimColor>{` ${reset}`}</Text>}
         </Text>

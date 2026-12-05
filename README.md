@@ -3,7 +3,7 @@
 A Claude Code mod that shows your usage in one small row above the prompt:
 
 ```
-ctx █▌      9%  │  5h █████▌  92% 05/12 09:30  │  wk ███▎    54% 08/12 10:00  │  🗃️ +14 ±4 -2  📑 +1231 ±10 -32
+ctx ▰▱▱▱▱▱▱▱   9%  │  5h ▰▰▰▰▰▰▰▱  92% 05/12 09:30  │  wk ▰▰▰▰▱▱▱▱  54% 08/12 10:00  │  🗃️ +14 ±4 -2  📑 +1231 ±10 -32
 ```
 
 - `ctx` is how full the context window of the session is.
