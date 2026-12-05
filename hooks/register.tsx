@@ -15,13 +15,19 @@ const DIFF_PANE = 'usage-diff'
 const CONTEXT_PANE = 'usage-context'
 const LIMITS_KEY = 'lastRateLimits'
 const LABELS: Record<string, string> = { five_hour: '5h', seven_day: 'wk' }
-const pad = (n: number) => String(n).padStart(2, '0')
-
-const formatReset = (iso: string | undefined): string | null => {
+// Time left until a reset, in days, hours and minutes: `3d4h12m`, `4h12m`,
+// `12m`. Leading zero units are left out.
+const formatLeft = (iso: string | undefined, now: number): string | null => {
   if (iso === undefined) return null
-  const d = new Date(iso)
-  if (Number.isNaN(d.getTime())) return null
-  return `${pad(d.getDate())}/${pad(d.getMonth() + 1)} ${pad(d.getHours())}:${pad(d.getMinutes())}`
+  const at = new Date(iso).getTime()
+  if (Number.isNaN(at)) return null
+  const minutes = Math.max(0, Math.ceil((at - now) / 60_000))
+  const d = Math.floor(minutes / 1440)
+  const h = Math.floor((minutes % 1440) / 60)
+  const m = minutes % 60
+  if (d > 0) return `${d}d${h}h${m}m`
+  if (h > 0) return `${h}h${m}m`
+  return `${m}m`
 }
 
 const toUsage = (context: Context, rateLimits: readonly Limit[]): Usage => ({
@@ -109,6 +115,12 @@ const countLines = (patch: string): Triple => {
   return total
 }
 
+async function countFileLines($: EngineInterface, path: string): Promise<number> {
+  const text = await $.fs.read(path).catch(() => '')
+  if (text === '') return 0
+  return text.split('\n').length - (text.endsWith('\n') ? 1 : 0)
+}
+
 async function readDiff($: EngineInterface): Promise<DiffStats | null> {
   const copy = await $.vcs.detect({ path: await $.session.cwd() })
   if (copy === null) return null
@@ -131,6 +143,10 @@ async function readDiff($: EngineInterface): Promise<DiffStats | null> {
       f.patch === undefined
         ? { added: f.added, modified: 0, deleted: f.removed }
         : countLines(f.patch)
+    // An untracked file has no patch: all its lines are added lines.
+    if (f.isUntracked && !f.isBinary && counted.added === 0) {
+      counted.added = await countFileLines($, `${copy.root}/${f.path}`)
+    }
     lines.added += counted.added
     lines.modified += counted.modified
     lines.deleted += counted.deleted
@@ -192,15 +208,26 @@ const formatTokens = (n: number) =>
 // One layout of the row: how many bar cells, and which parts show.
 type Layout = { cells: number; resets: boolean; lineCounts: boolean }
 
-// Approximate width in cells: emoji take two cells, other characters one.
-const width = (text: string) =>
-  [...text.replace(/\uFE0F/g, '')].reduce((n, ch) => n + (/\p{Extended_Pictographic}/u.test(ch) ? 2 : 1), 0)
+// Approximate width in cells. Emoji take two cells. The desktop app draws
+// the bar glyphs about two letters wide.
+const width = (text: string, isTerminal: boolean) =>
+  [...text.replace(/\uFE0F/g, '')].reduce(
+    (n, ch) =>
+      n + (/\p{Extended_Pictographic}/u.test(ch) ? 2 : !isTerminal && (ch === '▰' || ch === '▱') ? 2 : 1),
+    0,
+  )
 
 const tripleText = (t: Triple) => `+${t.added} ±${t.modified} -${t.deleted}`
 
-const rowWidth = (meters: readonly Meter[], stats: DiffStats | null, layout: Layout) => {
+const rowWidth = (
+  meters: readonly Meter[],
+  stats: DiffStats | null,
+  layout: Layout,
+  now: number,
+  isTerminal: boolean,
+) => {
   const parts = meters.map(m => {
-    const reset = layout.resets ? formatReset(m.resetsAt) : null
+    const reset = layout.resets ? formatLeft(m.resetsAt, now) : null
     const bar = layout.cells > 0 ? ` ${'▰'.repeat(layout.cells)}` : ''
     return `${m.label}${bar} ${Math.round(m.percent)}%${reset === null ? '' : ` ${reset}`}`
   })
@@ -212,28 +239,40 @@ const rowWidth = (meters: readonly Meter[], stats: DiffStats | null, layout: Lay
         : `🗃️ ${fileCount}`,
     )
   }
-  return width(parts.join(' │ '))
+  return width(parts.join(' │ '), isTerminal)
 }
 
-// The widest layout that fits, from the most detail to the least. The desktop
-// app draws the bar glyphs wider than a letter, so it uses at most 4 cells and
-// always shows the diff as a short button.
+// The most detailed layout that fits. The bars go first, then the line
+// counts, and the reset times last. The desktop app always shows the diff as
+// a short button, and its bars have at most 4 cells.
 const chooseLayout = (
   meters: readonly Meter[],
   stats: DiffStats | null,
   columns: number,
+  now: number,
   isTerminal: boolean,
 ): Layout => {
-  const lineCounts = isTerminal
-  const layouts: Layout[] = [
-    ...(isTerminal ? [{ cells: 8, resets: true, lineCounts }] : []),
-    { cells: 4, resets: true, lineCounts },
-    { cells: 4, resets: false, lineCounts },
-    { cells: 4, resets: false, lineCounts: false },
-    { cells: 0, resets: false, lineCounts: false },
-  ]
-  return layouts.find(l => rowWidth(meters, stats, l) <= columns) ?? layouts[layouts.length - 1]!
+  const layouts: Layout[] = isTerminal
+    ? [
+        { cells: 8, resets: true, lineCounts: true },
+        { cells: 4, resets: true, lineCounts: true },
+        { cells: 0, resets: true, lineCounts: true },
+        { cells: 0, resets: true, lineCounts: false },
+        { cells: 0, resets: false, lineCounts: false },
+      ]
+    : [
+        { cells: 4, resets: true, lineCounts: false },
+        { cells: 0, resets: true, lineCounts: false },
+        { cells: 0, resets: false, lineCounts: false },
+      ]
+  return (
+    layouts.find(l => rowWidth(meters, stats, l, now, isTerminal) <= columns) ??
+    layouts[layouts.length - 1]!
+  )
 }
+
+// Redraws the row each minute, so the time left until each reset stays current.
+let minuteTimer: { cancel: () => void } | undefined
 
 export const register: Register = on => {
   on('session.start', async ($, e, next) => {
@@ -243,6 +282,8 @@ export const register: Register = on => {
     const limits = rateLimits.length > 0 ? rateLimits : await savedLimits($)
     await update($, usage, () => toUsage(context, limits))
     await refreshDiff($)
+    minuteTimer?.cancel()
+    minuteTimer = $.clock.every(60_000, () => $.ui.invalidate('ui.render'))
     return result
   })
 
@@ -264,7 +305,11 @@ export const register: Register = on => {
     const fileCount =
       stats === null ? 0 : stats.files.added + stats.files.modified + stats.files.deleted
     const shown = fileCount > 0 ? stats : null
-    const layout = chooseLayout(current.meters, shown, e.props.bodyColumns, isTerminal)
+    const now = Date.now()
+    const layout = chooseLayout(current.meters, shown, e.props.bodyColumns, now, isTerminal)
+    // The desktop app draws a hotkey as a chip beside the button, which takes
+    // room, so the hotkeys are for the terminal only.
+    const key = (k: string) => (isTerminal ? { hotkey: k } : {})
     const sep = <Text dimColor>{' │ '}</Text>
 
     const triple = (t: Triple) => [
@@ -274,32 +319,36 @@ export const register: Register = on => {
     ]
 
     const meter = (m: Meter, index: number) => {
-      const reset = layout.resets ? formatReset(m.resetsAt) : null
+      const reset = layout.resets ? formatLeft(m.resetsAt, now) : null
       const bar = barCells(m.percent, layout.cells)
       const label =
         m.label === 'ctx' ? (
-          <Button key="ctx" plain dimColor hotkey="c" onPress={() => openContext($)}>
+          <Button key="ctx" plain dimColor {...key('c')} onPress={() => openContext($)}>
             ctx
           </Button>
         ) : (
           <Text dimColor>{m.label}</Text>
         )
-      return [
-        index > 0 ? sep : null,
-        label,
-        <Text>
-          {layout.cells > 0 ? ' ' : ''}
-          <Text color={colorFor(m.percent)}>{bar.filled}</Text>
-          <Text dimColor>{bar.empty}</Text>
-          {` ${Math.round(m.percent)}%`}
-          {reset === null ? '' : <Text dimColor>{` ${reset}`}</Text>}
-        </Text>,
-      ]
+      // A part never shrinks: a part that does not fit is cut at the row's
+      // end instead of wrapping its percentage onto a second line.
+      return (
+        <Box key={m.label} flexDirection="row" flexShrink={0}>
+          {index > 0 ? sep : null}
+          {label}
+          <Text wrap="truncate-end">
+            {layout.cells > 0 ? ' ' : ''}
+            <Text color={colorFor(m.percent)}>{bar.filled}</Text>
+            <Text dimColor>{bar.empty}</Text>
+            {` ${Math.round(m.percent)}%`}
+            {reset === null ? '' : <Text dimColor>{` ${reset}`}</Text>}
+          </Text>
+        </Box>
+      )
     }
 
     const diffButton =
       shown === null ? null : (
-        <Button key="diff" plain hotkey="d" onPress={() => openDiff($)}>
+        <Button key="diff" plain {...key('d')} onPress={() => openDiff($)}>
           {layout.lineCounts
             ? ['🗃️ ', ...triple(shown.files), ' 📑 ', ...triple(shown.lines)]
             : `🗃️ ${fileCount}`}
@@ -309,47 +358,75 @@ export const register: Register = on => {
     return (
       <Box flexDirection="row" flexWrap="nowrap" overflow="hidden" mono>
         {current.meters.map(meter)}
-        {diffButton === null ? null : [sep, diffButton]}
+        {diffButton === null ? null : (
+          <Box key="diff-part" flexDirection="row" flexShrink={0}>
+            {sep}
+            {diffButton}
+          </Box>
+        )}
       </Box>
     )
   })
 
   on('ui.render', { component: 'Pane', requestId: DIFF_PANE }, async ($, e) => {
     const { Box, Text, Button } = $.ui.resolve(e)
+    const isTerminal = e.surface === 'terminal'
     const stats = await read($, diff)
     const list = stats?.list ?? []
     const room = Math.max(1, (e.viewport?.rows ?? 24) - 6)
-    const mark = { added: 'A', modified: 'M', deleted: 'D', renamed: 'R' } as const
+    const badge = {
+      added: { text: 'new', color: 'success' },
+      modified: { text: 'mod', color: 'suggestion' },
+      deleted: { text: 'del', color: 'error' },
+      renamed: { text: 'ren', color: 'suggestion' },
+    } as const
+    // Each count gets a fixed width, so the columns line up.
+    const count = (sign: string, n: number, color: 'success' | 'suggestion' | 'error') => (
+      <Box width={6} flexShrink={0} justifyContent="flex-end">
+        <Text color={color} dimColor={n === 0}>{`${sign}${n}`}</Text>
+      </Box>
+    )
+    const counts = (t: Triple) => [
+      count('+', t.added, 'success'),
+      count('±', t.modified, 'suggestion'),
+      count('-', t.deleted, 'error'),
+    ]
 
     return (
-      <Box flexDirection="column" mono>
+      <Box flexDirection="column" mono gap={1}>
         {stats === null || list.length === 0 ? (
           <Text dimColor>No changes since the last commit.</Text>
         ) : (
-          <Text>
-            {`${list.length} files  `}
-            <Text color="success">{`+${stats.lines.added}`}</Text>
-            <Text color="suggestion">{` ±${stats.lines.modified}`}</Text>
-            <Text color="error">{` -${stats.lines.deleted}`}</Text>
-          </Text>
+          <Box flexDirection="column">
+            <Box flexDirection="row">
+              <Box flexGrow={1}>
+                <Text bold>{list.length === 1 ? '1 file changed' : `${list.length} files changed`}</Text>
+              </Box>
+              {counts(stats.lines)}
+            </Box>
+            {list.slice(0, room).map(f => (
+              <Box key={f.path} flexDirection="row">
+                <Box width={4} flexShrink={0}>
+                  <Text color={badge[f.state].color}>{badge[f.state].text}</Text>
+                </Box>
+                <Box flexGrow={1} flexShrink={1}>
+                  <Text wrap="truncate-start">{f.path}</Text>
+                </Box>
+                {counts(f.lines)}
+              </Box>
+            ))}
+            {list.length > room ? <Text dimColor>{`${list.length - room} more files`}</Text> : null}
+          </Box>
         )}
-        {list.slice(0, room).map(f => (
-          <Text key={f.path} wrap="truncate-start">
-            <Text dimColor>{`${mark[f.state]} `}</Text>
-            <Text color="success">{`+${f.lines.added}`.padStart(5)}</Text>
-            <Text color="suggestion">{`±${f.lines.modified}`.padStart(5)}</Text>
-            <Text color="error">{`-${f.lines.deleted}`.padStart(5)}</Text>
-            {`  ${f.path}`}
-          </Text>
-        ))}
-        {list.length > room ? <Text dimColor>{`${list.length - room} more files`}</Text> : null}
-        <Box flexDirection="row" gap={1} marginTop={1}>
-          <Button key="refresh" hotkey="r" onPress={() => refreshDiff($)}>
+        <Box flexDirection="row" gap={1}>
+          <Button key="refresh" dimColor {...(isTerminal ? { hotkey: 'r' } : {})} onPress={() => refreshDiff($)}>
             Refresh
           </Button>
-          <Button key="close" role="dismiss" onPress={() => $.ui.close({ id: DIFF_PANE })}>
-            Close
-          </Button>
+          {isTerminal ? (
+            <Button key="close" role="dismiss" onPress={() => $.ui.close({ id: DIFF_PANE })}>
+              Close
+            </Button>
+          ) : null}
         </Box>
       </Box>
     )
@@ -385,12 +462,19 @@ export const register: Register = on => {
           ]
         )}
         <Box flexDirection="row" gap={1} marginTop={1}>
-          <Button key="refresh" hotkey="r" onPress={() => refreshContext($)}>
+          <Button
+            key="refresh"
+            dimColor
+            {...(e.surface === 'terminal' ? { hotkey: 'r' } : {})}
+            onPress={() => refreshContext($)}
+          >
             Refresh
           </Button>
-          <Button key="close" role="dismiss" onPress={() => $.ui.close({ id: CONTEXT_PANE })}>
-            Close
-          </Button>
+          {e.surface === 'terminal' ? (
+            <Button key="close" role="dismiss" onPress={() => $.ui.close({ id: CONTEXT_PANE })}>
+              Close
+            </Button>
+          ) : null}
         </Box>
       </Box>
     )

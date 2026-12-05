@@ -1,4 +1,5 @@
 import { expect, test } from 'claude-code/testing'
+import type { TestBody } from 'claude-code/testing'
 
 const band = (bodyColumns: number) =>
   ({
@@ -30,10 +31,25 @@ const pane = (requestId: string) =>
     },
   }) as const
 
+// A reset time a whole number of minutes from now, less a few seconds.
+const inMinutes = (m: number) => new Date(Date.now() + m * 60_000 - 5_000).toISOString()
+
 const PATCH = ['--- a/src/a.ts', '+++ b/src/a.ts', '@@ -1,2 +1,3 @@', '-old', '+new', '+more', ' same'].join('\n')
 
 // Each hook here stands for the engine beneath the mod.
-const engine = (on: Parameters<Parameters<typeof test>[1]>[1], opened: string[]) => {
+type Change = {
+  status: { path: string; state: 'modified' | 'untracked' }[]
+  files: Record<string, unknown>[]
+}
+
+const MODIFIED: Change = {
+  status: [{ path: 'src/a.ts', state: 'modified' }],
+  files: [
+    { path: 'src/a.ts', renamedFrom: null, added: 2, removed: 1, isBinary: false, isUntracked: false, patch: PATCH },
+  ],
+}
+
+const engine = (on: Parameters<TestBody>[1], opened: string[], change: Change = MODIFIED) => {
   on('session.start', (_, e) => ({ cwd: e.cwd }))
   on('session.cwd', () => ({ value: '/repo' }))
   on('session.usage', (_, e) => ({
@@ -53,25 +69,21 @@ const engine = (on: Parameters<Parameters<typeof test>[1]>[1], opened: string[])
                 totalTokens: 24000,
                 maxTokens: 200000,
                 model: 'claude-opus-5-5',
-              },
+              } as never,
             }),
       },
       rateLimits: [
-        { kind: 'five_hour', percentUsed: 13, resetsAt: '2026-12-05T13:30:00.000Z' },
-        { kind: 'seven_day', percentUsed: 55, resetsAt: '2026-12-08T09:00:00.000Z' },
+        { kind: 'five_hour', percentUsed: 13, resetsAt: inMinutes(2 * 60 + 13) },
+        { kind: 'seven_day', percentUsed: 55, resetsAt: inMinutes(2 * 1440 + 20 * 60 + 40) },
       ],
     },
   }))
   on('vcs.detect', () => ({
     vcs: 'git', root: '/repo', mainRoot: null, revision: 'abc', branch: 'main', defaultBranch: 'main', remote: null,
   }))
-  on('vcs.status', () => ({ changes: [{ path: 'src/a.ts', state: 'modified' }], unpublished: 0 }))
-  on('vcs.diff', () => ({
-    base: 'HEAD',
-    files: [
-      { path: 'src/a.ts', renamedFrom: null, added: 2, removed: 1, isBinary: false, isUntracked: false, patch: PATCH },
-    ],
-  }))
+  on('vcs.status', () => ({ changes: change.status, unpublished: 0 }))
+  on('vcs.diff', () => ({ base: 'HEAD', files: change.files }) as never)
+  on('fs.read', () => ({ value: 'one\ntwo\nthree\n' }))
   on('ui.open', (_, e) => {
     opened.push(e.id)
     return { value: { isPlaced: true } }
@@ -86,8 +98,29 @@ test('a wide terminal shows 8 cells, reset times and line counts', async ($, on)
 
   const ui = await $.ui.mount({ ...band(200), surface: 'terminal' })
   expect(await ui.find({ type: 'Text', text: /▰▱▱▱▱▱▱▱ 12%/ })).toBeDefined()
-  expect(await ui.find({ type: 'Text', text: /\d\d\/12 \d\d:\d\d/ })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: /55% \d+d\d+h\d+m/ })).toBeDefined()
   expect((await ui.find({ key: 'diff' }))?.text).toContain('📑 +1 ±1 -0')
+  await ui.unmount()
+})
+
+test('the reset shows the time left, in days, hours and minutes', async ($, on) => {
+  engine(on, [])
+  await $.session.start({ cwd: '/repo', surface: 'terminal', isInteractive: true })
+
+  const ui = await $.ui.mount({ ...band(200), surface: 'terminal' })
+  expect(await ui.find({ type: 'Text', text: /55% 2d20h40m/ })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: /13% 2h13m/ })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: /\d\d\/12/ })).toBeUndefined()
+  await ui.unmount()
+})
+
+test('a medium terminal drops the bars before the reset times', async ($, on) => {
+  engine(on, [])
+  await $.session.start({ cwd: '/repo', surface: 'terminal', isInteractive: true })
+
+  const ui = await $.ui.mount({ ...band(75), surface: 'terminal' })
+  expect(await ui.find({ type: 'Text', text: /▰|▱/ })).toBeUndefined()
+  expect(await ui.find({ type: 'Text', text: /55% \d+d\d+h\d+m/ })).toBeDefined()
   await ui.unmount()
 })
 
@@ -95,8 +128,8 @@ test('a narrow terminal drops the reset times and the line counts', async ($, on
   engine(on, [])
   await $.session.start({ cwd: '/repo', surface: 'terminal', isInteractive: true })
 
-  const ui = await $.ui.mount({ ...band(50), surface: 'terminal' })
-  expect(await ui.find({ type: 'Text', text: /\d\d\/12 \d\d:\d\d/ })).toBeUndefined()
+  const ui = await $.ui.mount({ ...band(40), surface: 'terminal' })
+  expect(await ui.find({ type: 'Text', text: /\d+h\d+m/ })).toBeUndefined()
   expect((await ui.find({ key: 'diff' }))?.text).toBe('🗃️ 1')
   await ui.unmount()
 })
@@ -135,4 +168,18 @@ test('the buttons open the diff and context panes, on every surface', async ($, 
     'usage-diff', 'usage-context', 'usage-diff', 'usage-context',
     'usage-diff', 'usage-context', 'usage-diff', 'usage-context',
   ])
+})
+
+test('the Changes pane counts the lines of an untracked file', async ($, on) => {
+  engine(on, [], {
+    status: [{ path: 'NOTES.md', state: 'untracked' }],
+    files: [{ path: 'NOTES.md', renamedFrom: null, added: 0, removed: 0, isBinary: false, isUntracked: true }],
+  })
+  await $.session.start({ cwd: '/repo', surface: 'desktop', isInteractive: true })
+
+  const ui = await $.ui.mount({ ...pane('usage-diff'), surface: 'desktop' })
+  expect(await ui.find({ type: 'Text', text: '1 file changed' })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: 'new' })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: '+3' })).toBeDefined()
+  await ui.unmount()
 })

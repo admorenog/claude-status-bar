@@ -3,25 +3,25 @@
 A Claude Code mod that shows your usage in one small row above the prompt:
 
 ```
-ctx ▰▱▱▱ 9% │ 5h ▰▰▰▰ 92% 05/12 09:30 │ wk ▰▰▱▱ 54% 08/12 10:00 │ 🗃️ +14 ±4 -2 📑 +1231 ±10 -32
+ctx ▰▱▱▱ 9% │ 5h ▰▰▰▰ 92% 2h13m │ wk ▰▰▱▱ 54% 2d20h40m │ 🗃️ +14 ±4 -2 📑 +1231 ±10 -32
 ```
 
 - `ctx` is how full the context window of the session is.
-- `5h` is the use of the 5-hour rate-limit window, with the date and time it resets.
-- `wk` is the use of the weekly rate-limit window, with the date and time it resets.
+- `5h` is the use of the 5-hour rate-limit window, with the time left until it resets.
+- `wk` is the use of the weekly rate-limit window, with the time left until it resets.
 - `🗃️` counts the changed files in the git repository of the session: added (green), modified (blue) and deleted (red).
 - `📑` counts the changed lines in the same way.
 
-Each cell of a bar is filled (▰) or empty (▱). Each bar is green below 60%, yellow from 60% to 84%, and red from 85%. Reset times use the local time zone of your computer, in `day/month hour:minute` format. The row updates after each turn. It also updates each time a rate-limit window moves by one point.
+Each cell of a bar is filled (▰) or empty (▱). Each bar is green below 60%, yellow from 60% to 84%, and red from 85%. The time left until a reset shows in days, hours and minutes, for example `2d20h40m`, `4h12m` or `12m`. It updates each minute. The row updates after each turn. It also updates each time a rate-limit window moves by one point.
 
-The row adapts to the width that it has. In the terminal, it shows 8 cells per bar when there is room. If the row does not fit, it uses 4 cells, then drops the reset times, then shows only the number of changed files, and at last drops the bars. The Claude desktop app draws the bar characters wider than letters. There, each bar has at most 4 cells, and the diff shows only the number of changed files, for example `🗃️ 3`.
+The row adapts to the width that it has. In the terminal, it shows 8 cells per bar when there is room. If the row does not fit, it uses 4 cells, then drops the bars, then shows only the number of changed files, and at last drops the time left until each reset. The Claude desktop app draws the bar characters wider than letters. There, each bar has at most 4 cells, the diff shows only the number of changed files, for example `🗃️ 3`, and the bars go before the time left.
 
 You can press two parts of the row:
 
-- Press `ctx` (or `c` while the row has the focus) to open the Context pane. It lists the tokens of the context window by category, as `/context` does, estimated locally.
-- Press the `🗃️` counts (or `d`) to open the Changes pane. It lists each changed file with its added, modified and deleted lines.
+- Press `ctx` (or `c` in the terminal while the row has the focus) to open the Context pane. It lists the tokens of the context window by category, as `/context` does, estimated locally.
+- Press the `🗃️` counts (or `d`) to open the Changes pane. It lists each changed file with its state (`new`, `mod`, `del` or `ren`) and its added, modified and deleted lines. An untracked file counts all its lines as added.
 
-Each pane has a Refresh button (`r`) and a Close button. The Changes pane is a pane of this mod. It does not open the diff view of the desktop app.
+Each pane has a Refresh button (`r` in the terminal). The terminal also shows a Close button. The desktop app closes a pane with its own close control. The Changes pane is a pane of this mod. It does not open the diff view of the desktop app.
 
 A new session gets the rate limits only after its first reply. Until then, the `5h` and `wk` bars show the values that the last session saved. If a saved window already reset, its bar starts at 0% with no reset time.
 
