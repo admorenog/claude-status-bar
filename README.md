@@ -3,14 +3,18 @@
 A Claude Code mod that shows your usage in one small row above the prompt:
 
 ```
-ctx ━━━━━━━━━━   9%  │  5h ━━━━━━━━━━  92% rst 05/12 09:30  │  wk ━━━━━━━━━━  54% rst 08/12 10:00
+ctx █▌      9%  │  5h █████▌  92% 05/12 09:30  │  wk ███▎    54% 08/12 10:00  │  🗃️ +14 ±4 -2  📑 +1231 ±10 -32
 ```
 
 - `ctx` is how full the context window of the session is.
 - `5h` is the use of the 5-hour rate-limit window, with the date and time it resets.
 - `wk` is the use of the weekly rate-limit window, with the date and time it resets.
+- `🗃️` counts the changed files in the git repository of the session: added (green), modified (blue) and deleted (red).
+- `📑` counts the changed lines in the same way.
 
-Each bar is green below 60%, yellow from 60% to 84%, and red from 85%. Reset times use the local time zone of your computer, in `day/month hour:minute` format. The row updates after each turn. It also updates each time a rate-limit window moves by one point.
+Each bar is six cells wide and fills in eighths of a cell. Each bar is green below 60%, yellow from 60% to 84%, and red from 85%. Reset times use the local time zone of your computer, in `day/month hour:minute` format. The row updates after each turn. It also updates each time a rate-limit window moves by one point.
+
+The file and line counts compare the files on disk with the checked-out commit (`HEAD`). Untracked files count as added. In a block of removed lines that is followed by added lines, the pairs count as modified lines. The rest count as added or removed. The counts show only when the session folder is in a git repository with changes.
 
 The `5h` and `wk` bars show only on a Claude subscription, and only after the first response of a session.
 
