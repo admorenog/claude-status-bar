@@ -479,6 +479,7 @@ export const register: Register = on => {
                     display="none"
                     hover={{ display: 'flex' }}
                     borderStyle="round"
+                    backgroundColor="userMessageBackground"
                     paddingX={1}
                   >
                     <Text>{f.path}</Text>
