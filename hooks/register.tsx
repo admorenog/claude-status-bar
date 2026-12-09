@@ -448,10 +448,10 @@ export const register: Register = on => {
               </Box>
               {counts(stats.lines)}
             </Box>
-            {list.slice(0, room).map(f => (
-              // The row is a hover scope: the full path shows over it while the
-              // pointer is on the row.
-              <Box key={f.path} flexDirection="row">
+            {list.slice(0, room).map((f, i) => (
+              // The row is in a hover group: the full path shows over it while
+              // the pointer is on the row.
+              <Box key={f.path} flexDirection="row" hover={{ scope: `row:${i}` }}>
                 <Box width={4} flexShrink={0}>
                   <Text color={badge[f.state].color}>{badge[f.state].text}</Text>
                 </Box>
@@ -471,22 +471,26 @@ export const register: Register = on => {
                   </Button>
                 </Box>
                 {counts(f.lines)}
-                {isTerminal ? null : (
+              </Box>
+            ))}
+            {isTerminal
+              ? null
+              : list.slice(0, room).map((f, i) => (
+                  // The tips come after all rows, so no later row draws over one.
                   <Box
+                    key={`tip:${f.path}`}
                     position="absolute"
-                    top={1}
+                    top={i + 2}
                     left={4}
                     display="none"
-                    hover={{ display: 'flex' }}
+                    hover={{ scope: `row:${i}`, display: 'flex' }}
                     borderStyle="round"
                     backgroundColor="userMessageBackground"
                     paddingX={1}
                   >
                     <Text>{f.path}</Text>
                   </Box>
-                )}
-              </Box>
-            ))}
+                ))}
             {list.length > room ? <Text dimColor>{`${list.length - room} more files`}</Text> : null}
           </Box>
         )}
