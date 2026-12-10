@@ -1,6 +1,6 @@
 {
   "name": "usage-status",
-  "version": "0.7.2",
+  "version": "0.8.0",
   "description": "Shows context, 5-hour and weekly usage bars with reset times, and the git diff counts, above the prompt",
   "author": { "name": "admorenog" },
   "license": "MIT",
