@@ -367,7 +367,10 @@ export const register: Register = on => {
     // A button label is drawn as plain text, and each surface cuts or wraps it
     // in its own way, so the path is cut here to the room that is left beside
     // the badge and counts.
-    const pathCells = Math.max(8, e.props.bodyColumns - 4 - 18 - 2)
+    // The desktop app draws wider than its cell count says, so one fifth of the
+    // width is left free. A path that is too long would also get a second
+    // ellipsis at its end from the app.
+    const pathCells = Math.max(8, Math.floor(e.props.bodyColumns * 0.8) - 4 - 18 - 2)
     const shortPath = (path: string) =>
       path.length > pathCells ? `…${path.slice(path.length - (pathCells - 1))}` : path
     const badge = {
@@ -455,10 +458,17 @@ export const register: Register = on => {
                     top={0}
                     left={4}
                     display="none"
-                    hover={{ display: 'flex' }}
+                    hover={{ display: 'flex', backgroundColor: 'userMessageBackground' }}
                     backgroundColor="userMessageBackground"
                   >
-                    <Text>{f.path}</Text>
+                    {/* The tip covers the row, so it takes the press too. */}
+                    <Button
+                      key={`tip:${f.path}`}
+                      plain
+                      onPress={() => update($, selected, () => f.path)}
+                    >
+                      <Text backgroundColor="userMessageBackground">{f.path}</Text>
+                    </Button>
                   </Box>
                 )}
               </Box>
