@@ -14,15 +14,17 @@ ctx ▰▱▱▱ 9% │ 5h ▰▰▰▰ 92% 2h13m │ wk ▰▰▱▱ 54% 2d20h4
 
 Each cell of a bar is filled (▰) or empty (▱). Each bar is green below 60%, yellow from 60% to 84%, and red from 85%. The time left until a reset shows in days, hours and minutes, for example `2d20h40m`, `4h12m` or `12m`. It updates each minute. The row updates after each turn. It also updates each time a rate-limit window moves by one point.
 
-The row adapts to the width that it has. In the terminal, it shows 8 cells per bar when there is room. If the row does not fit, it uses 4 cells, then drops the bars, then shows only the number of changed files, and at last drops the time left until each reset. The Claude desktop app draws the bar characters wider than letters. There, each bar has at most 4 cells, the diff shows only the number of changed files, for example `🗃️ 3`, and the bars go before the time left.
+The row adapts to the width that it has. The bars have at most 4 cells, and the diff shows only the number of changed files, for example `🗃️ 3`. If the row does not fit, it drops the bars first, and at last the time left until each reset.
+
+This mod works only in the Claude desktop app. In the terminal and in other surfaces it draws nothing.
 
 You can press two parts of the row:
 
-- Press `ctx` (or `c` in the terminal while the row has the focus) to open the Context pane. It lists the tokens of the context window by category, as `/context` does, estimated locally.
-- Press the `🗃️` counts (or `d`) to open the Changes pane. It lists each changed file with its state (`new`, `mod`, `del` or `ren`) and its added, modified and deleted lines. An untracked file counts all its lines as added.
-- A long path in the Changes pane is cut at its start, and the full path shows while the pointer is over the row. Press a file name in the Changes pane to see the changes of that file. Added lines show in green, removed lines in red, and hunk headers in blue. Press Back (`b` in the terminal) to return to the list. An untracked file shows all its lines as added.
+- Press `ctx` to open the Context pane. It lists the tokens of the context window by category, as `/context` does, estimated locally.
+- Press the `🗃️` counts to open the Changes pane. It lists each changed file with its state (`new`, `mod`, `del` or `ren`) and its added, modified and deleted lines. An untracked file counts all its lines as added.
+- A long path in the Changes pane is cut at its start, and the full path shows while the pointer is over the row. Press a file name in the Changes pane to see the changes of that file. Added lines show in green, removed lines in red, and hunk headers in blue. Press Back to return to the list. An untracked file shows all its lines as added.
 
-Each pane has a Refresh button (`r` in the terminal). The terminal also shows a Close button. The desktop app closes a pane with its own close control. The Changes pane is a pane of this mod. It does not open the diff view of the desktop app.
+Each pane has a Refresh button. The desktop app closes a pane with its own close control. The Changes pane is a pane of this mod. It does not open the diff view of the desktop app.
 
 A new session gets the rate limits only after its first reply. Until then, the `5h` and `wk` bars show the values that the last session saved. If a saved window already reset, its bar starts at 0% with no reset time.
 
@@ -54,7 +56,7 @@ In the Claude desktop app, where `/plugin` does not run: click + next to the pro
 
 ## Hide the row
 
-Collapse the band above the prompt with its `[-]` control, or with ctrl+x ctrl+a in the terminal.
+Collapse the band above the prompt with its `[-]` control.
 
 ## License
 

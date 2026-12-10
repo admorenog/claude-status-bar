@@ -92,43 +92,32 @@ const engine = (on: Parameters<TestBody>[1], opened: string[], change: Change = 
   on('ui.status', () => ({ value: undefined }))
 }
 
-test('a wide terminal shows 8 cells, reset times and line counts', async ($, on) => {
-  engine(on, [])
-  await $.session.start({ cwd: '/repo', surface: 'terminal', isInteractive: true })
-
-  const ui = await $.ui.mount({ ...band(200), surface: 'terminal' })
-  expect(await ui.find({ type: 'Text', text: /▰▱▱▱▱▱▱▱ 12%/ })).toBeDefined()
-  expect(await ui.find({ type: 'Text', text: /55% \d+d\d+h\d+m/ })).toBeDefined()
-  expect((await ui.find({ key: 'diff' }))?.text).toContain('📑 +1 ±1 -0')
-  await ui.unmount()
-})
-
 test('the reset shows the time left, in days, hours and minutes', async ($, on) => {
   engine(on, [])
-  await $.session.start({ cwd: '/repo', surface: 'terminal', isInteractive: true })
+  await $.session.start({ cwd: '/repo', surface: 'desktop', isInteractive: true })
 
-  const ui = await $.ui.mount({ ...band(200), surface: 'terminal' })
+  const ui = await $.ui.mount({ ...band(200), surface: 'desktop' })
   expect(await ui.find({ type: 'Text', text: /55% 2d20h40m/ })).toBeDefined()
   expect(await ui.find({ type: 'Text', text: /13% 2h13m/ })).toBeDefined()
   expect(await ui.find({ type: 'Text', text: /\d\d\/12/ })).toBeUndefined()
   await ui.unmount()
 })
 
-test('a medium terminal drops the bars before the reset times', async ($, on) => {
+test('a medium row drops the bars before the reset times', async ($, on) => {
   engine(on, [])
-  await $.session.start({ cwd: '/repo', surface: 'terminal', isInteractive: true })
+  await $.session.start({ cwd: '/repo', surface: 'desktop', isInteractive: true })
 
-  const ui = await $.ui.mount({ ...band(75), surface: 'terminal' })
+  const ui = await $.ui.mount({ ...band(70), surface: 'desktop' })
   expect(await ui.find({ type: 'Text', text: /▰|▱/ })).toBeUndefined()
   expect(await ui.find({ type: 'Text', text: /55% \d+d\d+h\d+m/ })).toBeDefined()
   await ui.unmount()
 })
 
-test('a narrow terminal drops the reset times and the line counts', async ($, on) => {
+test('a narrow row drops the reset times', async ($, on) => {
   engine(on, [])
-  await $.session.start({ cwd: '/repo', surface: 'terminal', isInteractive: true })
+  await $.session.start({ cwd: '/repo', surface: 'desktop', isInteractive: true })
 
-  const ui = await $.ui.mount({ ...band(40), surface: 'terminal' })
+  const ui = await $.ui.mount({ ...band(40), surface: 'desktop' })
   expect(await ui.find({ type: 'Text', text: /\d+h\d+m/ })).toBeUndefined()
   expect((await ui.find({ key: 'diff' }))?.text).toBe('🗃️ 1')
   await ui.unmount()
@@ -144,12 +133,12 @@ test('the desktop shows 4 cells and a short diff button', async ($, on) => {
   await ui.unmount()
 })
 
-test('the buttons open the diff and context panes, on every surface', async ($, on) => {
+test('the buttons open the diff and context panes', async ($, on) => {
   const opened: string[] = []
   engine(on, opened)
   await $.session.start({ cwd: '/repo', surface: 'desktop', isInteractive: true })
 
-  for (const surface of ['terminal', 'desktop', 'vscode', 'mobile'] as const) {
+  for (const surface of ['desktop'] as const) {
     const ui = await $.ui.mount({ ...band(200), surface })
     await ui.press({ key: 'diff' })
     await ui.press({ key: 'ctx' })
@@ -164,10 +153,7 @@ test('the buttons open the diff and context panes, on every surface', async ($, 
     expect(await contextPane.find({ type: 'Text', text: /Messages/ })).toBeDefined()
     await contextPane.unmount()
   }
-  expect(opened).toEqual([
-    'usage-diff', 'usage-context', 'usage-diff', 'usage-context',
-    'usage-diff', 'usage-context', 'usage-diff', 'usage-context',
-  ])
+  expect(opened).toEqual(['usage-diff', 'usage-context'])
 })
 
 test('the Changes pane counts the lines of an untracked file', async ($, on) => {
@@ -197,16 +183,16 @@ test('pressing a file shows its changes, and Back returns to the list', async ($
   await ui.unmount()
 })
 
-test('in the terminal a long path is cut at its start with an ellipsis', async ($, on) => {
+test('a long path is cut at its start with an ellipsis', async ($, on) => {
   engine(on, [], {
     status: [{ path: 'src/very/long/folder/name/file.ts', state: 'untracked' }],
     files: [
       { path: 'src/very/long/folder/name/file.ts', renamedFrom: null, added: 0, removed: 0, isBinary: false, isUntracked: true },
     ],
   })
-  await $.session.start({ cwd: '/repo', surface: 'terminal', isInteractive: true })
+  await $.session.start({ cwd: '/repo', surface: 'desktop', isInteractive: true })
 
-  const ui = await $.ui.mount({ ...pane('usage-diff'), props: { ...pane('usage-diff').props, bodyColumns: 40 }, surface: 'terminal' })
+  const ui = await $.ui.mount({ ...pane('usage-diff'), props: { ...pane('usage-diff').props, bodyColumns: 40 }, surface: 'desktop' })
   expect((await ui.find({ key: 'file:src/very/long/folder/name/file.ts' }))?.text).toMatch(/^….*file\.ts$/)
   await ui.unmount()
 })

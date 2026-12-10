@@ -214,12 +214,12 @@ const formatTokens = (n: number) =>
 // One layout of the row: how many bar cells, and which parts show.
 type Layout = { cells: number; resets: boolean; lineCounts: boolean }
 
-// Approximate width in cells. Emoji take two cells. The desktop app draws
-// the bar glyphs about two letters wide.
-const width = (text: string, isTerminal: boolean) =>
+// Approximate width in cells. Emoji take two cells. The desktop app draws the
+// bar glyphs about two letters wide.
+const width = (text: string) =>
   [...text.replace(/\uFE0F/g, '')].reduce(
     (n, ch) =>
-      n + (/\p{Extended_Pictographic}/u.test(ch) ? 2 : !isTerminal && (ch === '▰' || ch === '▱') ? 2 : 1),
+      n + (/\p{Extended_Pictographic}/u.test(ch) ? 2 : (ch === '▰' || ch === '▱') ? 2 : 1),
     0,
   )
 
@@ -230,7 +230,6 @@ const rowWidth = (
   stats: DiffStats | null,
   layout: Layout,
   now: number,
-  isTerminal: boolean,
 ) => {
   const parts = meters.map(m => {
     const reset = layout.resets ? formatLeft(m.resetsAt, now) : null
@@ -245,36 +244,23 @@ const rowWidth = (
         : `🗃️ ${fileCount}`,
     )
   }
-  return width(parts.join(' │ '), isTerminal)
+  return width(parts.join(' │ '))
 }
 
-// The most detailed layout that fits. The bars go first, then the line
-// counts, and the reset times last. The desktop app always shows the diff as
-// a short button, and its bars have at most 4 cells.
+// The most detailed layout that fits. The bars go first, and the reset times
+// last. The diff is always a short button, and the bars have at most 4 cells.
 const chooseLayout = (
   meters: readonly Meter[],
   stats: DiffStats | null,
   columns: number,
   now: number,
-  isTerminal: boolean,
 ): Layout => {
-  const layouts: Layout[] = isTerminal
-    ? [
-        { cells: 8, resets: true, lineCounts: true },
-        { cells: 4, resets: true, lineCounts: true },
-        { cells: 0, resets: true, lineCounts: true },
-        { cells: 0, resets: true, lineCounts: false },
-        { cells: 0, resets: false, lineCounts: false },
-      ]
-    : [
-        { cells: 4, resets: true, lineCounts: false },
-        { cells: 0, resets: true, lineCounts: false },
-        { cells: 0, resets: false, lineCounts: false },
-      ]
-  return (
-    layouts.find(l => rowWidth(meters, stats, l, now, isTerminal) <= columns) ??
-    layouts[layouts.length - 1]!
-  )
+  const layouts: Layout[] = [
+    { cells: 4, resets: true, lineCounts: false },
+    { cells: 0, resets: true, lineCounts: false },
+    { cells: 0, resets: false, lineCounts: false },
+  ]
+  return layouts.find(l => rowWidth(meters, stats, l, now) <= columns) ?? layouts[layouts.length - 1]!
 }
 
 // Redraws the row each minute, so the time left until each reset stays current.
@@ -304,18 +290,14 @@ export const register: Register = on => {
   on('ui.render', { component: 'AbovePrompt' }, async ($, e, next) => {
     const current = await read($, usage)
     const stats = await read($, diff)
-    if (e.props.hasSurvey || current === null) return next(e)
+    if (e.surface !== 'desktop' || e.props.hasSurvey || current === null) return next(e)
 
     const { Box, Text, Button } = $.ui.resolve(e)
-    const isTerminal = e.surface === 'terminal'
     const fileCount =
       stats === null ? 0 : stats.files.added + stats.files.modified + stats.files.deleted
     const shown = fileCount > 0 ? stats : null
     const now = Date.now()
-    const layout = chooseLayout(current.meters, shown, e.props.bodyColumns, now, isTerminal)
-    // The desktop app draws a hotkey as a chip beside the button, which takes
-    // room, so the hotkeys are for the terminal only.
-    const key = (k: string) => (isTerminal ? { hotkey: k } : {})
+    const layout = chooseLayout(current.meters, shown, e.props.bodyColumns, now)
     const sep = <Text dimColor>{' │ '}</Text>
 
     const triple = (t: Triple) => [
@@ -329,7 +311,7 @@ export const register: Register = on => {
       const bar = barCells(m.percent, layout.cells)
       const label =
         m.label === 'ctx' ? (
-          <Button key="ctx" plain dimColor {...key('c')} onPress={() => openContext($)}>
+          <Button key="ctx" plain dimColor onPress={() => openContext($)}>
             ctx
           </Button>
         ) : (
@@ -354,7 +336,7 @@ export const register: Register = on => {
 
     const diffButton =
       shown === null ? null : (
-        <Button key="diff" plain {...key('d')} onPress={() => openDiff($)}>
+        <Button key="diff" plain onPress={() => openDiff($)}>
           {layout.lineCounts
             ? ['🗃️ ', ...triple(shown.files), ' 📑 ', ...triple(shown.lines)]
             : `🗃️ ${fileCount}`}
@@ -374,16 +356,17 @@ export const register: Register = on => {
     )
   })
 
-  on('ui.render', { component: 'Pane', requestId: DIFF_PANE }, async ($, e) => {
+  on('ui.render', { component: 'Pane', requestId: DIFF_PANE }, async ($, e, next) => {
+    if (e.surface !== 'desktop') return next(e)
     const { Box, Text, Button } = $.ui.resolve(e)
-    const isTerminal = e.surface === 'terminal'
     const stats = await read($, diff)
     const list = stats?.list ?? []
     const path = await read($, selected)
     const open = path === null ? undefined : list.find(f => f.path === path)
     const room = Math.max(1, (e.viewport?.rows ?? 24) - 6)
-    // The terminal draws a button label as plain text and wraps it, so the
-    // path is cut here to the room that is left beside the badge and counts.
+    // A button label is drawn as plain text, and each surface cuts or wraps it
+    // in its own way, so the path is cut here to the room that is left beside
+    // the badge and counts.
     const pathCells = Math.max(8, e.props.bodyColumns - 4 - 18 - 2)
     const shortPath = (path: string) =>
       path.length > pathCells ? `…${path.slice(path.length - (pathCells - 1))}` : path
@@ -415,7 +398,7 @@ export const register: Register = on => {
       return (
         <Box flexDirection="column" mono gap={1}>
           <Box flexDirection="row" gap={1}>
-            <Button key="back" {...(isTerminal ? { hotkey: 'b' } : {})} onPress={() => update($, selected, () => null)}>
+            <Button key="back" onPress={() => update($, selected, () => null)}>
               ← Back
             </Button>
             <Text bold wrap="truncate-start">{open.path}</Text>
@@ -448,67 +431,52 @@ export const register: Register = on => {
               </Box>
               {counts(stats.lines)}
             </Box>
-            {list.slice(0, room).map((f, i) => (
-              // The row is in a hover group: the full path shows over it while
-              // the pointer is on the row.
-              <Box key={f.path} flexDirection="row" hover={{ scope: `row:${i}` }}>
+            {list.slice(0, room).map(f => (
+              // The row is a hover scope: while the pointer is on it, the full
+              // path shows over the cut path, on the same line. A tip below the
+              // row would be drawn over by the next row.
+              <Box key={f.path} flexDirection="row">
                 <Box width={4} flexShrink={0}>
                   <Text color={badge[f.state].color}>{badge[f.state].text}</Text>
                 </Box>
-                <Box
-                  flexGrow={1}
-                  flexShrink={1}
-                  minWidth={0}
-                  overflow="hidden"
-                  {...(isTerminal ? { width: pathCells, flexGrow: 0 } : {})}
-                >
+                <Box width={pathCells} flexShrink={0} overflow="hidden">
                   <Button
                     key={`file:${f.path}`}
                     plain
                     onPress={() => update($, selected, () => f.path)}
                   >
-                    {isTerminal ? shortPath(f.path) : <Text wrap="truncate-start">{f.path}</Text>}
+                    {shortPath(f.path)}
                   </Button>
                 </Box>
                 {counts(f.lines)}
-              </Box>
-            ))}
-            {isTerminal
-              ? null
-              : list.slice(0, room).map((f, i) => (
-                  // The tips come after all rows, so no later row draws over one.
+                {shortPath(f.path) === f.path ? null : (
                   <Box
-                    key={`tip:${f.path}`}
                     position="absolute"
-                    top={i + 2}
+                    top={0}
                     left={4}
                     display="none"
-                    hover={{ scope: `row:${i}`, display: 'flex' }}
-                    borderStyle="round"
+                    hover={{ display: 'flex' }}
                     backgroundColor="userMessageBackground"
-                    paddingX={1}
                   >
                     <Text>{f.path}</Text>
                   </Box>
-                ))}
+                )}
+              </Box>
+            ))}
             {list.length > room ? <Text dimColor>{`${list.length - room} more files`}</Text> : null}
           </Box>
         )}
         <Box flexDirection="row" gap={1}>
-          <Button key="refresh" dimColor {...(isTerminal ? { hotkey: 'r' } : {})} onPress={() => refreshDiff($)}>
+          <Button key="refresh" dimColor onPress={() => refreshDiff($)}>
             Refresh
           </Button>
-          {isTerminal ? (
-            <Button key="close" role="dismiss" onPress={() => $.ui.close({ id: DIFF_PANE })}>
-              Close
-            </Button>
-          ) : null}
         </Box>
       </Box>
     )
   })
 
-  on('ui.render', { component: 'Pane', requestId: CONTEXT_PANE }, async ($, e) => {
+  on('ui.render', { component: 'Pane', requestId: CONTEXT_PANE }, async ($, e, next) => {
+    if (e.surface !== 'desktop') return next(e)
     const { Box, Text, Button } = $.ui.resolve(e)
     const detail = await read($, contextDetail)
     const cells = 10
@@ -538,19 +506,9 @@ export const register: Register = on => {
           ]
         )}
         <Box flexDirection="row" gap={1} marginTop={1}>
-          <Button
-            key="refresh"
-            dimColor
-            {...(e.surface === 'terminal' ? { hotkey: 'r' } : {})}
-            onPress={() => refreshContext($)}
-          >
+          <Button key="refresh" dimColor onPress={() => refreshContext($)}>
             Refresh
           </Button>
-          {e.surface === 'terminal' ? (
-            <Button key="close" role="dismiss" onPress={() => $.ui.close({ id: CONTEXT_PANE })}>
-              Close
-            </Button>
-          ) : null}
         </Box>
       </Box>
     )
